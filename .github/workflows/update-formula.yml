@@ -1,0 +1,125 @@
+name: Update formula
+
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (for example 1.0.1-rc.0 or v1.0.1-rc.0); empty selects the newest release"
+        required: false
+        type: string
+  repository_dispatch:
+    types:
+      - spnagent-release
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out tap
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag and verify assets
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_VERSION: ${{ inputs.version || github.event.client_payload.tag }}
+        run: |
+          set -euo pipefail
+          tag="$REQUESTED_VERSION"
+          if [[ -z "$tag" ]]; then
+            tag="$(gh api 'repos/chip-in-v2/spnagent/releases?per_page=100' \
+              --jq '[.[] | select(.draft == false) | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+(-rc\\.[0-9]+)?$"))] | sort_by(.published_at) | last | .tag_name')"
+          elif [[ "$tag" != v* ]]; then
+            tag="v$tag"
+          fi
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "Unsupported release tag: $tag" >&2
+            exit 1
+          fi
+
+          version="${tag#v}"
+          base="https://github.com/chip-in-v2/spnagent/releases/download/$tag"
+          mkdir -p "$RUNNER_TEMP/release-assets"
+          cd "$RUNNER_TEMP/release-assets"
+          curl --fail --location --silent --show-error "$base/checksums.txt" -o checksums.txt
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            archive="spnagent-$tag-$target.tar.gz"
+            curl --fail --location --silent --show-error "$base/$archive" -o "$archive"
+            grep -Eq "^[0-9a-f]{64}[[:space:]]+${archive}$" checksums.txt
+          done
+          shasum -a 256 --check checksums.txt
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Update formula from verified release checksums
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          TAG: ${{ steps.release.outputs.tag }}
+          CHECKSUMS: ${{ runner.temp }}/release-assets/checksums.txt
+        run: |
+          python3 <<'PY'
+          import os
+          import pathlib
+          import re
+
+          version = os.environ["VERSION"]
+          checksums = pathlib.Path(os.environ["CHECKSUMS"]).read_text()
+          values = {
+              name: digest
+              for digest, name in re.findall(r"^([0-9a-f]{64})\s+(\S+)$", checksums, re.M)
+          }
+          formula_path = pathlib.Path("Formula/spnagent.rb")
+          formula = formula_path.read_text()
+
+          if not re.fullmatch(r"\d+\.\d+\.\d+(?:-rc\.\d+)?", version):
+              raise SystemExit(f"Unsupported version: {version}")
+
+          formula, count = re.subn(
+              r'(^\s*version ")[^"]+(")',
+              rf'\g<1>{version}\2',
+              formula,
+              count=1,
+              flags=re.M,
+          )
+          if count != 1:
+              raise SystemExit("Could not update formula version")
+
+          targets = {
+              "on_arm": f"spnagent-{os.environ['TAG']}-aarch64-apple-darwin.tar.gz",
+              "on_intel": f"spnagent-{os.environ['TAG']}-x86_64-apple-darwin.tar.gz",
+          }
+          for block_name, archive in targets.items():
+              digest = values.get(archive)
+              if digest is None:
+                  raise SystemExit(f"Missing checksum for {archive}")
+              pattern = rf'({block_name} do.*?sha256 ")[0-9a-f]{{64}}(")'
+              formula, count = re.subn(
+                  pattern,
+                  lambda match: f"{match.group(1)}{digest}{match.group(2)}",
+                  formula,
+                  count=1,
+                  flags=re.S,
+              )
+              if count != 1:
+                  raise SystemExit(f"Could not update SHA-256 for {block_name}")
+
+          formula_path.write_text(formula)
+          PY
+
+      - name: Create formula update pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: automation/update-spnagent
+          delete-branch: true
+          commit-message: "Update spnagent formula to v${{ steps.release.outputs.version }}"
+          title: "Update spnagent formula to v${{ steps.release.outputs.version }}"
+          body: |
+            Update the Homebrew formula from the verified `chip-in-v2/spnagent` release `${{ steps.release.outputs.tag }}`.
+
+            The workflow downloaded both macOS archives and verified their SHA-256 checksums against the release's `checksums.txt`.
