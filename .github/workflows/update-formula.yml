@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (for example 1.0.1-rc.0 or v1.0.1-rc.0); empty selects the newest release"
+        description: "Stable release version (for example 1.0.1 or v1.0.1); empty selects the newest stable release"
         required: false
         type: string
   repository_dispatch:
@@ -35,14 +35,26 @@ jobs:
           tag="$REQUESTED_VERSION"
           if [[ -z "$tag" ]]; then
             tag="$(gh api 'repos/chip-in-v2/spnagent/releases?per_page=100' \
-              --jq '[.[] | select(.draft == false) |
-                select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+(-rc\\.[0-9]+)?$"))] |
+              --jq '[.[] | select(.draft == false and .prerelease == false) |
+                select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))] |
                 sort_by(.published_at) | last | .tag_name')"
+            if [[ -z "$tag" || "$tag" == "null" ]]; then
+              echo "No stable versioned spnagent release is available yet." >&2
+              exit 1
+            fi
           elif [[ "$tag" != v* ]]; then
             tag="v$tag"
           fi
-          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
-            echo "Unsupported release tag: $tag" >&2
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Only stable vMAJOR.MINOR.PATCH releases are supported: $tag" >&2
+            exit 1
+          fi
+
+          release="$(gh api "repos/chip-in-v2/spnagent/releases/tags/$tag")"
+          if ! jq -e --arg tag "$tag" \
+            '.tag_name == $tag and .draft == false and .prerelease == false' \
+            <<< "$release" >/dev/null; then
+            echo "$tag is not a published stable release" >&2
             exit 1
           fi
 
@@ -55,8 +67,10 @@ jobs:
             archive="spnagent-$tag-$target.tar.gz"
             curl --fail --location --silent --show-error "$base/$archive" -o "$archive"
             grep -Eq "^[0-9a-f]{64}[[:space:]]+${archive}$" checksums.txt
+            expected="$(awk -v name="$archive" '$2 == name { print $1 }' checksums.txt)"
+            actual="$(shasum -a 256 "$archive" | awk '{ print $1 }')"
+            test "$actual" = "$expected"
           done
-          shasum -a 256 --check checksums.txt
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
@@ -80,7 +94,7 @@ jobs:
           formula_path = pathlib.Path("Formula/spnagent.rb")
           formula = formula_path.read_text()
 
-          if not re.fullmatch(r"\d+\.\d+\.\d+(?:-rc\.\d+)?", version):
+          if not re.fullmatch(r"\d+\.\d+\.\d+", version):
               raise SystemExit(f"Unsupported version: {version}")
 
           formula, count = re.subn(
@@ -119,12 +133,13 @@ jobs:
         id: create-pr
         uses: peter-evans/create-pull-request@v7
         with:
+          base: main
           branch: automation/update-spnagent
           delete-branch: true
           commit-message: "Update spnagent formula to v${{ steps.release.outputs.version }}"
           title: "Update spnagent formula to v${{ steps.release.outputs.version }}"
           body: |
-            Update the Homebrew formula from the verified `chip-in-v2/spnagent`
+            Update the Homebrew formula from the verified stable `chip-in-v2/spnagent`
             release `${{ steps.release.outputs.tag }}`.
 
             The workflow downloaded both macOS archives and verified their

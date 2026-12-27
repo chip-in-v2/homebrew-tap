@@ -144,9 +144,33 @@ Homebrew バイナリが使用されます。
 現在の formula は upstream の `v1.0.1-rc.0` prerelease を使用しています。これは
 安定版ではなく、upstream 側で RC asset が差し替えられる場合があります。Formula に
 記録した SHA-256 はインストール対象を固定し、asset が変わった場合は一致しない限り
-インストールを拒否します。Formula 更新 workflow は upstream Release の checksum を
-検証し、Formula 更新用 Pull Request を作成します。安定版リリース後も `latest` ではなく、
-バージョン付き Release を利用します。
+インストールを拒否します。RC は tap の PR ブランチで macOS インストールとテストを
+行うためのものです。
+
+`Update formula` workflow は prerelease と `latest` を無視し、upstream の安定版
+`vMAJOR.MINOR.PATCH` Release だけを対象にします。実際の両 macOS asset と
+`checksums.txt` を検証して Formula 更新 PR を作成します。手動実行で RC tag を指定しても
+更新は拒否されます。安定版の Formula 更新後、Intel / Apple Silicon の監査とテストが
+成功する必要があります。
+
+### main へのマージ条件
+
+tap の PR では RC Formula の macOS matrix テストを実行できます。一方、
+`Stable release gate` は PR の Formula が最新の安定版 Release と一致し、macOS matrix
+全体が成功するまで失敗します。したがって upstream 安定版がまだ公開されていない間、
+RC Formula の PR は検証できますが main へマージできません。安定版公開後、安定版を
+使った Formula 更新 PR のテストを通してからマージしてください。
+
+このマージ制限を実際に必須にするには、GitHub の
+**Settings → Rules → Rulesets**（または Branch protection rules）で `main` に対し、
+Pull Request を必須にし、次の Actions checks を必須 status check として設定します。
+
+- `Homebrew on macos-latest`
+- `Homebrew on macos-15-intel`
+- `Stable release gate`
+
+workflow ファイルだけでは GitHub の repository ruleset / branch protection 設定は変更
+できません。管理者がこの設定を有効にし、直接 push による回避も禁止してください。
 
 ## アンインストール
 
