@@ -141,9 +141,12 @@ brew upgrade spnagent
 `consumer restart <ID>` を実行してください。再起動時に plist が更新され、新しい
 Homebrew バイナリが使用されます。
 
-現在の formula は upstream の `v1.0.1-rc.0` prerelease を使用しています。Formula
-更新 workflow は upstream Release の checksum を検証し、Formula 更新用 Pull Request
-を作成します。安定版リリース後も `latest` ではなく、バージョン付き Release を利用します。
+現在の formula は upstream の `v1.0.1-rc.0` prerelease を使用しています。これは
+安定版ではなく、upstream 側で RC asset が差し替えられる場合があります。Formula に
+記録した SHA-256 はインストール対象を固定し、asset が変わった場合は一致しない限り
+インストールを拒否します。Formula 更新 workflow は upstream Release の checksum を
+検証し、Formula 更新用 Pull Request を作成します。安定版リリース後も `latest` ではなく、
+バージョン付き Release を利用します。
 
 ## アンインストール
 

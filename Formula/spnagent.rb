@@ -4,16 +4,21 @@ class Spnagent < Formula
   version "1.0.1-rc.0"
   license "Apache-2.0"
 
-  on_arm do
-    url "https://github.com/chip-in-v2/spnagent/releases/download/v#{version}/spnagent-v#{version}-aarch64-apple-darwin.tar.gz"
-    sha256 "6b575a23f4215add4d7b9118ce25d35f50cf54530e7a96108ca99651f95d4966"
+  on_macos do
+    on_arm do
+      url "https://github.com/chip-in-v2/spnagent/releases/download/" \
+          "v#{version}/spnagent-v#{version}-aarch64-apple-darwin.tar.gz"
+      sha256 "6b575a23f4215add4d7b9118ce25d35f50cf54530e7a96108ca99651f95d4966"
+    end
+
+    on_intel do
+      url "https://github.com/chip-in-v2/spnagent/releases/download/" \
+          "v#{version}/spnagent-v#{version}-x86_64-apple-darwin.tar.gz"
+      sha256 "a5ca205e83763378955be4e70fd42e6425e6ea62af8c2e2da23eeb0d7a9ff211"
+    end
   end
 
-  on_intel do
-    url "https://github.com/chip-in-v2/spnagent/releases/download/v#{version}/spnagent-v#{version}-x86_64-apple-darwin.tar.gz"
-    sha256 "a5ca205e83763378955be4e70fd42e6425e6ea62af8c2e2da23eeb0d7a9ff211"
-  end
-
+  depends_on :macos
   depends_on "step"
 
   def install

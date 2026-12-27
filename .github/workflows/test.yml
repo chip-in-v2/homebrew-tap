@@ -63,7 +63,7 @@ jobs:
               root = pathlib.Path(temp)
               for target, block_name in blocks.items():
                   block = re.search(
-                      rf"{block_name} do(.*?)\n  end", formula, re.S
+                      rf"(?ms)^    {block_name} do$(.*?)^    end$", formula
                   ).group(1)
                   expected = re.search(r'sha256 "([0-9a-f]{64})"', block).group(1)
                   archive_name = f"spnagent-v{version}-{target}.tar.gz"
