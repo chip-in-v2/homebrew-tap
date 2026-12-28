@@ -97,24 +97,28 @@ jobs:
           if not re.fullmatch(r"\d+\.\d+\.\d+", version):
               raise SystemExit(f"Unsupported version: {version}")
 
-          formula, count = re.subn(
-              r'(^\s*version ")[^"]+(")',
-              rf'\g<1>{version}\2',
-              formula,
-              count=1,
-              flags=re.M,
-          )
-          if count != 1:
-              raise SystemExit("Could not update formula version")
-
           targets = {
-              "on_arm": f"spnagent-{os.environ['TAG']}-aarch64-apple-darwin.tar.gz",
-              "on_intel": f"spnagent-{os.environ['TAG']}-x86_64-apple-darwin.tar.gz",
+              "on_arm": "aarch64",
+              "on_intel": "x86_64",
           }
-          for block_name, archive in targets.items():
+          for block_name, arch in targets.items():
+              archive = f"spnagent-{os.environ['TAG']}-{arch}-apple-darwin.tar.gz"
               digest = values.get(archive)
               if digest is None:
                   raise SystemExit(f"Missing checksum for {archive}")
+              url_pattern = (
+                  rf'({block_name} do.*?")v(\d+\.\d+\.\d+(?:-rc\.\d+)?)'
+                  rf'/spnagent-v\2-{arch}-apple-darwin\.tar\.gz(")'
+              )
+              formula, count = re.subn(
+                  url_pattern,
+                  lambda match: f'{match.group(1)}v{version}/{archive}{match.group(3)}',
+                  formula,
+                  count=1,
+                  flags=re.S,
+              )
+              if count != 1:
+                  raise SystemExit(f"Could not update release URL for {block_name}")
               pattern = rf'({block_name} do.*?sha256 ")[0-9a-f]{{64}}(")'
               formula, count = re.subn(
                   pattern,

@@ -1,25 +1,24 @@
 class Spnagent < Formula
-  desc "SPN Agent binaries and macOS LaunchAgent management CLI"
+  desc "Binaries and macOS LaunchAgent management CLI for SPN"
   homepage "https://github.com/chip-in-v2/spnagent"
-  version "1.0.1"
   license "Apache-2.0"
+
+  depends_on :macos
+  depends_on "step"
 
   on_macos do
     on_arm do
       url "https://github.com/chip-in-v2/spnagent/releases/download/" \
-          "v#{version}/spnagent-v#{version}-aarch64-apple-darwin.tar.gz"
+          "v1.0.1/spnagent-v1.0.1-aarch64-apple-darwin.tar.gz"
       sha256 "afcb1fcac383f2b3ada14dec8a253bc86cc21e81747c0b1e3b7d1938de9115d8"
     end
 
     on_intel do
       url "https://github.com/chip-in-v2/spnagent/releases/download/" \
-          "v#{version}/spnagent-v#{version}-x86_64-apple-darwin.tar.gz"
+          "v1.0.1/spnagent-v1.0.1-x86_64-apple-darwin.tar.gz"
       sha256 "e02371595877fbfcf1e2c7b3f7c5cb4346128ffa5d3193b8bbd8051bbddfd2fb"
     end
   end
-
-  depends_on :macos
-  depends_on "step"
 
   def install
     bin.install "spnagent-consumer", "spnagent-provider", "spnagentctl"
