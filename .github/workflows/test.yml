@@ -1,0 +1,194 @@
+name: Test formula
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Homebrew on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - macos-latest
+          - macos-15-intel
+
+    steps:
+      - name: Check out tap
+        uses: actions/checkout@v4
+
+      - name: Check Ruby syntax
+        run: ruby -c Formula/spnagent.rb
+
+      - name: Verify release checksums and architectures
+        env:
+          FORMULA: Formula/spnagent.rb
+        run: |
+          python3 <<'PY'
+          import hashlib
+          import pathlib
+          import re
+          import os
+          import shutil
+          import subprocess
+          import tarfile
+          import tempfile
+          import urllib.request
+
+          formula = pathlib.Path(os.environ["FORMULA"]).read_text()
+          urls = re.findall(
+              r'"v(\d+\.\d+\.\d+(?:-rc\.\d+)?)/spnagent-v\1-'
+              r'(aarch64|x86_64)-apple-darwin\.tar\.gz"',
+              formula,
+          )
+          assert len(urls) == 2 and {target for _, target in urls} == {"aarch64", "x86_64"}
+          versions = {version for version, _ in urls}
+          assert len(versions) == 1, "architecture URL versions differ"
+          version = versions.pop()
+          blocks = {
+              "aarch64-apple-darwin": "on_arm",
+              "x86_64-apple-darwin": "on_intel",
+          }
+          checksums_url = (
+              f"https://github.com/chip-in-v2/spnagent/releases/download/"
+              f"v{version}/checksums.txt"
+          )
+          checksums = urllib.request.urlopen(checksums_url, timeout=60).read().decode()
+          listed = {
+              name: digest
+              for digest, name in re.findall(r"^([0-9a-f]{64})\s+(\S+)$", checksums, re.M)
+          }
+
+          with tempfile.TemporaryDirectory() as temp:
+              root = pathlib.Path(temp)
+              for target, block_name in blocks.items():
+                  block = re.search(
+                      rf"(?ms)^    {block_name} do$(.*?)^    end$", formula
+                  ).group(1)
+                  expected = re.search(r'sha256 "([0-9a-f]{64})"', block).group(1)
+                  archive_name = f"spnagent-v{version}-{target}.tar.gz"
+                  assert f'"v{version}/{archive_name}"' in block
+                  assert listed.get(archive_name) == expected, archive_name
+                  archive = root / archive_name
+                  urllib.request.urlretrieve(
+                      f"https://github.com/chip-in-v2/spnagent/releases/download/"
+                      f"v{version}/{archive_name}",
+                      archive,
+                  )
+                  actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+                  assert actual == expected, f"SHA-256 mismatch: {archive_name}"
+
+                  extracted = root / target
+                  extracted.mkdir()
+                  with tarfile.open(archive, "r:gz") as bundle:
+                      members = {
+                          pathlib.PurePosixPath(member.name).name: member
+                          for member in bundle.getmembers()
+                          if member.isfile()
+                      }
+                      assert {
+                          "spnagent-consumer",
+                          "spnagent-provider",
+                          "spnagentctl",
+                      } <= members.keys(), f"missing binaries in {archive_name}"
+                      for binary in (
+                          "spnagent-consumer",
+                          "spnagent-provider",
+                          "spnagentctl",
+                      ):
+                          with bundle.extractfile(members[binary]) as source:
+                              destination = extracted / binary
+                              with destination.open("wb") as output:
+                                  shutil.copyfileobj(source, output)
+                          destination.chmod(members[binary].mode & 0o755)
+
+                  expected_arch = "arm64" if target.startswith("aarch64") else "x86_64"
+                  for binary in (
+                      "spnagent-consumer",
+                      "spnagent-provider",
+                      "spnagentctl",
+                  ):
+                      path = extracted / binary
+                      assert path.is_file() and path.stat().st_mode & 0o111
+                      architectures = subprocess.check_output(
+                          ["lipo", "-archs", str(path)], text=True
+                      ).split()
+                      assert expected_arch in architectures, (
+                          f"{binary} in {archive_name}: {architectures}"
+                      )
+          PY
+
+      - name: Add local tap and audit
+        run: |
+          brew tap chip-in-v2/tap "$GITHUB_WORKSPACE"
+          brew trust --formula chip-in-v2/tap/spnagent
+          brew audit --strict --online chip-in-v2/tap/spnagent
+
+      - name: Install and test formula
+        run: |
+          brew install --build-from-source spnagent
+          brew test spnagent
+
+  stable-release:
+    name: Stable release gate
+    if: >-
+      always() &&
+      (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out tap
+        uses: actions/checkout@v4
+
+      - name: Require a tested stable release in the formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          set -euo pipefail
+          if [[ "$TEST_RESULT" != "success" ]]; then
+            echo "The macOS formula test matrix must pass before this PR can merge." >&2
+            exit 1
+          fi
+
+          stable_tag="$(gh api 'repos/chip-in-v2/spnagent/releases?per_page=100' \
+            --jq '[.[] | select(.draft == false and .prerelease == false) |
+              select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))] |
+              sort_by(.published_at) | last | .tag_name')"
+          if [[ -z "$stable_tag" || "$stable_tag" == "null" ]]; then
+            echo "No stable versioned spnagent release exists yet; keep this PR unmerged." >&2
+            exit 1
+          fi
+
+          stable_version="${stable_tag#v}"
+          formula_version="$(python3 - <<'PY'
+          import pathlib
+          import re
+
+          formula = pathlib.Path("Formula/spnagent.rb").read_text()
+          urls = re.findall(
+              r'"v(\d+\.\d+\.\d+(?:-rc\.\d+)?)/spnagent-v\1-'
+              r'(aarch64|x86_64)-apple-darwin\.tar\.gz"',
+              formula,
+          )
+          if len(urls) != 2 or {arch for _, arch in urls} != {"aarch64", "x86_64"}:
+              raise SystemExit("Formula must reference both architecture-specific release URLs")
+          versions = {version for version, _ in urls}
+          if len(versions) != 1:
+              raise SystemExit("Formula architecture URL versions differ")
+          print(versions.pop())
+          PY
+          )"
+          if [[ "$formula_version" != "$stable_version" ]]; then
+            echo "Formula version $formula_version is not the latest stable release $stable_version." >&2
+            echo "Update the formula from the stable Release, then rerun the macOS test matrix." >&2
+            exit 1
+          fi
