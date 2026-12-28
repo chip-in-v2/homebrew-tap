@@ -139,7 +139,9 @@ jobs:
 
   stable-release:
     name: Stable release gate
-    if: always() && github.event_name == 'pull_request'
+    if: >-
+      always() &&
+      (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
     needs: test
     runs-on: ubuntu-latest
     steps:

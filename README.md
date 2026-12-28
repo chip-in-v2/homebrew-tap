@@ -14,6 +14,7 @@ Manager / Hub と連携する macOS 用 SPN Agent を配布します。SPN Agent
 
 ```bash
 brew tap chip-in-v2/tap
+brew trust --formula chip-in-v2/tap/spnagent
 brew install step spnagent
 ```
 
