@@ -120,7 +120,7 @@ jobs:
       - name: Add local tap and audit
         run: |
           brew tap chip-in-v2/tap "$GITHUB_WORKSPACE"
-          brew audit --strict --online Formula/spnagent.rb
+          brew audit --strict --online chip-in-v2/tap/spnagent
 
       - name: Install and test formula
         run: |
